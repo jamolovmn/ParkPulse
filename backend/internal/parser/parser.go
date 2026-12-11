@@ -6,6 +6,15 @@
 //	        "20260703 12:58:35.552016 UTC 1 DEBUG [handleCommand] Vendotek exit 1: The uid is already being processed: 01M635ZB - POSWorker.cpp:44"
 //	OPEN:   "20260703 13:00:29.100000 UTC 1 DEBUG [openGate] Relay exit 1:  - RelayWorker.cpp:33"
 //
+// V2 gateway (parking24-gateway-ui:V2) qo'shimcha qatorlari:
+//
+//	MODE:     "Mode: Check Out, visit: 0 - GatewayPlugin.cc:220"   (visit 0 = shlagbaum oldida, 1 = o'tib bo'ldi)
+//	VISIT:    "Exit visit created - GatewayPlugin.cc:413"          (bazaga yozilgan HAQIQIY o'tish — bir marta)
+//	DEBT:     "Permit refreshed, debt: 5000 - GatewayPlugin.cc:418"
+//	MAPPING:  "Mapping device: camera_exit_1 - GatewayPlugin.cc:607"
+//	RELAY:    "Relay exit 1: 1 - RelayWorker.cpp:31"               (1 = ochish buyrug'i)
+//	FAILSAFE: "Parking24 connection is not alive, opening relays"  (bulut yo'q — gateway o'zi ochadi)
+//
 // Muhim farq: POS = "to'lov so'raldi" (pul), OPEN = "shlagbaum jismonan ochildi"
 // (temir). Ilgari ikkalasi bitta EventRelay edi va RelayWorker'ning HAR QANDAY
 // qatori (jumladan "Connection is closed") ochilish deb hisoblanardi — arvoh
@@ -16,6 +25,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +41,14 @@ const (
 	EventPOS     EventType = "POS"     // 4-qadam: POS'ga to'lov so'rovi
 	EventOpen    EventType = "OPEN"    // shlagbaum jismonan ochildi (RelayWorker)
 	EventRemote  EventType = "REMOTE"  // qorovul pultni bosdi
+
+	// V2 hodisalari
+	EventMode     EventType = "MODE"     // "Mode: Check In/Out, visit: N" — yo'nalish + o'qish bosqichi
+	EventVisit    EventType = "VISIT"    // "Entry/Exit visit created" — haqiqiy o'tish
+	EventDebt     EventType = "DEBT"     // "debt: N" — permit qarzi
+	EventMapping  EventType = "MAPPING"  // "Mapping device: camera_exit_1" — darvoza raqami
+	EventFailsafe EventType = "FAILSAFE" // bulut bilan aloqa yo'q, relelar o'zi ochildi
+	EventPayment  EventType = "PAYMENT"  // to'lov natijasi: success / failed / unconfirmed
 )
 
 type Event struct {
@@ -40,6 +58,12 @@ type Event struct {
 	Plate     string    `json:"plate,omitempty"` // 01M635ZB
 	Gate      string    `json:"gate,omitempty"`  // "exit 1", "enter 1"
 	Raw       string    `json:"raw"`
+
+	// V2 maydonlari (faqat tegishli hodisalarda to'ldiriladi)
+	Visit  int    `json:"visit,omitempty"`  // MODE: 0 = shlagbaum oldida, 1 = o'tib bo'ldi
+	Amount int    `json:"amount,omitempty"` // POS: so'ralgan summa
+	Debt   int    `json:"debt,omitempty"`   // DEBT: permit qarzi
+	Result string `json:"result,omitempty"` // PAYMENT: success | failed | unconfirmed
 }
 
 var (
@@ -52,7 +76,18 @@ var (
 	rePermit = regexp.MustCompile(`(?i)\bCurrent permit found and assigned\b|\bPermit(?: visit)? created\b`)
 	// 4-qadam (POS): to'lov so'rovi. Darvoza endi bu yerda emas — ko'p tilli
 	// gateOf() orqali olinadi. "Processing payment", "Idle state" — to'lov EMAS.
-	rePOS = regexp.MustCompile(`(?i)\b(?:Vendotek|QR)\b[^\n]*?(?:Requesting payment|The uid is already being processed)`)
+	rePOS = regexp.MustCompile(`(?i)\b(?:Vendotek|QR)\b[^\n]*?(?:Requesting payment|The uid is already being processed)(?::\s*[A-Z0-9]+\s*\((\d+)\))?`)
+
+	// --- V2 ---
+	reMode    = regexp.MustCompile(`\bMode:\s*Check\s*(In|Out),\s*visit:\s*(\d+)`)
+	reVisit   = regexp.MustCompile(`\b(Entry|Exit) visit created\b`)
+	reDebt    = regexp.MustCompile(`\bdebt:\s*(-?\d+)`)
+	reMapping = regexp.MustCompile(`\bMapping device:\s*camera_(enter|entry|exit)_(\d+)`)
+	// To'lov natijasi: "Vendotek exit 1: VRP failed: 01M777FQ (20000)", "FIN success: ...", "Payment outcome unconfirmed: ..."
+	rePayResult = regexp.MustCompile(`(?i)\b(?:Vendotek|QR)\b[^\n]*?\b(VRP failed|FIN success|Payment outcome unconfirmed)\b:?\s*([A-Z0-9]+)?`)
+	reFailsafe  = regexp.MustCompile(`(?i)connection is not alive,\s*opening relays`)
+	// V2 rele qatori: "Relay exit 1: 1 - RelayWorker.cpp". Qiymat 1 = ochish, 0 = yopish/holat.
+	reRelayV2 = regexp.MustCompile(`(?i)\bRelay\s+([a-z]+)\s*(\d+)?:\s*(\d+)\s*-\s*RelayWorker`)
 
 	// Shlagbaumning jismoniy ochilishi. RelayWorker qatori ochilish deb faqat
 	// tanasi bo'sh bo'lsa ("Relay exit 1:  - RelayWorker.cpp") yoki ochish
@@ -64,7 +99,8 @@ var (
 
 	// RelayWorker/Vendotek shovqini: ulanish xatolari, qayta urinishlar.
 	// "Connection is closed" tarmoq xatosi — darvoza ochilishi EMAS.
-	reRelayNoise = regexp.MustCompile(`(?i)\bConnection\s+(?:is\s+closed|lost|refused|failed|error)\b|\bReconnect|\bTimed?\s?out\b|\bDisconnected\b|\bHeartbeat\b`)
+	// V2: "Processing payment", "Device is busy", "Idle state" — to'lov jarayoni holati, ochilish EMAS.
+	reRelayNoise = regexp.MustCompile(`(?i)\bConnection\s+(?:is\s+closed|is\s+not\s+connected|lost|refused|failed|error)\b|\bReconnect|\bTimed?\s?out\b|\bDisconnected\b|\bHeartbeat\b|\bProcessing payment\b|\bDevice is busy\b|\bIdle state\b|\bState is invalid\b`)
 
 	// Pult (qorovul tugmasi). Obyektlarda log matni har xil — RELAY_REMOTE_RE
 	// env orqali almashtiriladi. Signal bo'lmasa analyzer avto-to'lov
@@ -152,6 +188,48 @@ func Detect(container, line string) (kind string, ev *Event) {
 	if m := reANPR.FindStringSubmatch(msg); m != nil {
 		return "ANPR", &Event{Type: EventANPR, Timestamp: ts, Container: container, Plate: strings.ToUpper(m[1]), Raw: msg}
 	}
+	// --- V2 qatorlari (aniq shakl, avval tekshiriladi) ---
+	if m := reMode.FindStringSubmatch(msg); m != nil {
+		dir := "enter"
+		if strings.EqualFold(m[1], "Out") {
+			dir = "exit"
+		}
+		v, _ := strconv.Atoi(m[2])
+		return "MODE", &Event{Type: EventMode, Timestamp: ts, Container: container, Gate: dir + " 1", Visit: v, Raw: msg}
+	}
+	if m := reVisit.FindStringSubmatch(msg); m != nil {
+		dir := "enter"
+		if strings.EqualFold(m[1], "Exit") {
+			dir = "exit"
+		}
+		return "VISIT", &Event{Type: EventVisit, Timestamp: ts, Container: container, Gate: dir + " 1", Raw: msg}
+	}
+	if m := rePayResult.FindStringSubmatch(msg); m != nil {
+		res := "failed"
+		switch strings.ToLower(m[1]) {
+		case "fin success":
+			res = "success"
+		case "payment outcome unconfirmed":
+			res = "unconfirmed"
+		}
+		return "PAYMENT", &Event{Type: EventPayment, Timestamp: ts, Container: container, Gate: gateOf(msg), Plate: strings.ToUpper(m[2]), Result: res, Raw: msg}
+	}
+	if reFailsafe.MatchString(msg) {
+		return "FAILSAFE", &Event{Type: EventFailsafe, Timestamp: ts, Container: container, Raw: msg}
+	}
+	if m := reMapping.FindStringSubmatch(msg); m != nil {
+		return "MAPPING", &Event{Type: EventMapping, Timestamp: ts, Container: container, Gate: canonGate(m[1], m[2]), Raw: msg}
+	}
+	if m := reDebt.FindStringSubmatch(msg); m != nil {
+		d, _ := strconv.Atoi(m[1])
+		return "DEBT", &Event{Type: EventDebt, Timestamp: ts, Container: container, Debt: d, Raw: msg}
+	}
+	if m := reRelayV2.FindStringSubmatch(msg); m != nil && isGateWord(m[1]) {
+		if m[3] != "1" {
+			return "NOISE", nil // 0 = yopish yoki holat — ochilish emas
+		}
+		return "OPEN", &Event{Type: EventOpen, Timestamp: ts, Container: container, Gate: canonGate(m[1], m[2]), Raw: msg}
+	}
 	if reGateway.MatchString(msg) {
 		return "GATEWAY", midStep(EventGateway, ts, container, msg)
 	}
@@ -162,10 +240,11 @@ func Detect(container, line string) (kind string, ev *Event) {
 	if reRelayNoise.MatchString(msg) {
 		return "NOISE", nil
 	}
-	if rePOS.MatchString(msg) {
+	if m := rePOS.FindStringSubmatch(msg); m != nil {
+		amt, _ := strconv.Atoi(m[1])
 		return "POS", &Event{
 			Type: EventPOS, Timestamp: ts, Container: container,
-			Gate: gateOf(msg), Plate: extractPlate(msg), Raw: msg,
+			Gate: gateOf(msg), Plate: extractPlate(msg), Amount: amt, Raw: msg,
 		}
 	}
 	if reOpen.MatchString(msg) {
@@ -213,6 +292,17 @@ func buildGateRe(enter, exit []string) *regexp.Regexp {
 		all = []string{"enter", "exit"}
 	}
 	return regexp.MustCompile(`(?i)\b(` + strings.Join(all, "|") + `)\b\s*#?(\d+)?`)
+}
+
+// isGateWord — so'z kirish yoki chiqish ro'yxatida bormi.
+func isGateWord(w string) bool {
+	w = strings.ToLower(w)
+	for _, x := range append(append([]string{}, enterWords...), exitWords...) {
+		if x == w {
+			return true
+		}
+	}
+	return false
 }
 
 // gateOf matndan darvozani topib kanonik "enter N" / "exit N" ko'rinishida qaytaradi.

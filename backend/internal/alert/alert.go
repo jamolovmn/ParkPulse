@@ -213,8 +213,11 @@ func (m *Manager) onOpen(o analyzer.OpenEvent) {
 		return
 	}
 	title, level := "⚠️ Qoidabuzarlik ochilish", "warning"
-	if o.Kind == analyzer.KindGhost {
+	switch o.Kind {
+	case analyzer.KindGhost:
 		title, level = "🚨 Arvoh ochilish", "critical"
+	case analyzer.KindFailsafe:
+		title, level = "🚨 Failsafe: bulut yo'q, shlagbaum o'zi ochildi", "critical"
 	}
 	where := o.Gate
 	if o.Plate != "" {

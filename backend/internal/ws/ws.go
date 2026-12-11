@@ -59,7 +59,7 @@ func NewHub() *Hub {
 	return &Hub{
 		clients: make(map[chan analyzer.Message]struct{}),
 		// Birinchi snapshot'da ham JSON shakli to'liq bo'lsin (null emas).
-		state: snapshot{Stats: analyzer.Stats{Opens: map[string]int{}}},
+		state: snapshot{Stats: analyzer.Stats{Opens: map[string]int{}, Payments: map[string]int{}}},
 	}
 }
 

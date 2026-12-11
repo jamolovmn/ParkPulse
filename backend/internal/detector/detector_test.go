@@ -9,6 +9,7 @@ import (
 )
 
 func TestTemplatize(t *testing.T) {
+	t.Setenv("OPEN_LEARN", "1") // o\'rganish standartda o\'chiq
 	a := templatize("Relay exit 1: opened at 12:00:05")
 	b := templatize("Relay exit 27: opened at 09:33:41")
 	if a != b {
@@ -22,6 +23,7 @@ func TestTemplatize(t *testing.T) {
 // Detektor to'lovdan keyin muntazam kelgan tanilmagan qatorni "ochilish" deb
 // o'rganib, keyin undan sintetik OPEN yasashi kerak (yo'nalish = chiqish).
 func TestLearnsOpenFromPaymentCorrelation(t *testing.T) {
+	t.Setenv("OPEN_LEARN", "1") // o\'rganish standartda o\'chiq
 	d := New()
 	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 
@@ -57,6 +59,7 @@ func TestLearnsOpenFromPaymentCorrelation(t *testing.T) {
 
 // O'rganilgandan keyin, faqat ANPR bo'lgan (to'lovsiz) ochilish -> kirish.
 func TestSyntheticEntryWhenNoPayment(t *testing.T) {
+	t.Setenv("OPEN_LEARN", "1") // o\'rganish standartda o\'chiq
 	d := New()
 	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	pos := func(ts time.Time) *parser.Event {

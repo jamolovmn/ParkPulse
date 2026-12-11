@@ -170,31 +170,38 @@ function KpiRow({
   onPanel: (p: Panel) => void;
 }) {
   const opens = stats.opens ?? {};
-  const clean = (opens.paid ?? 0) + (opens.remote ?? 0) + (opens.entry ?? 0);
+  const pay = stats.payments ?? {};
+  const payNote = pay.requested
+    ? `Terminal: ${pay.success ?? 0} o'tdi · ${pay.failed ?? 0} xato`
+    : "Terminal to'lovi yo'q";
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Kpi
-        label="O'rtacha latency"
+        label="Kirdi / Chiqdi"
+        value={`${stats.entered ?? 0} / ${stats.exited ?? 0}`}
+        note={`Takroriy rele buyrug'i: ${stats.duplicate_opens ?? 0}`}
+      />
+      <Kpi
+        label="O'rtacha reaksiya"
         value={stats.total_passes ? fmtMs(stats.avg_latency_ms) : '—'}
-        note={`${stats.total_passes} ta o'tish`}
+        note="ANPR → shlagbaum"
         active={panel === 'passes'}
         onClick={() => onPanel('passes')}
       />
       <Kpi
-        label="Arvoh ochilishlar"
+        label="Shubhali ochilishlar"
         value={String(stats.ghost_count)}
-        note="Qarzdor + mashinasiz"
+        note={`Qarzdor ${opens.violation ?? 0} · failsafe ${opens.failsafe ?? 0} · mashinasiz ${opens.ghost ?? 0}`}
         alert={stats.ghost_count > 0}
         active={panel === 'opens'}
         onClick={() => onPanel('opens')}
       />
-      <Kpi label="Muammosiz ochilish" value={String(clean)} note="To'landi + pult" />
       <Kpi
-        label="Qoidabuzarlik"
-        value={String(opens.violation ?? 0)}
-        note={`Mashinasiz: ${opens.ghost ?? 0}`}
-        alert={(opens.violation ?? 0) > 0}
+        label="To'lab chiqdi"
+        value={String(opens.paid ?? 0)}
+        note={payNote}
+        alert={(pay.failed ?? 0) > (pay.success ?? 0)}
       />
     </div>
   );

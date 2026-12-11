@@ -9,14 +9,26 @@ type Meta = { label: string; icon: string; tone: string; dot: string };
 
 // Holat ranglari doim belgi va yozuv bilan keladi — rangning o'zi ma'no tashimaydi.
 const META: Record<OpenKind, Meta> = {
+  exit: {
+    label: "Chiqish — qarzsiz",
+    icon: '↑',
+    tone: 'text-ink-secondary',
+    dot: 'bg-ink-muted',
+  },
+  failsafe: {
+    label: "Failsafe — bulut yo'q, o'zi ochildi",
+    icon: '⚡',
+    tone: 'text-critical',
+    dot: 'bg-critical',
+  },
   paid: {
-    label: "Dasturda to'landi",
+    label: "Terminalda to'landi",
     icon: '✓',
     tone: 'text-good',
     dot: 'bg-good',
   },
   remote: {
-    label: "Pult — avto to'lov",
+    label: "Pult / operator",
     icon: '⇄',
     tone: 'text-accent',
     dot: 'bg-accent',

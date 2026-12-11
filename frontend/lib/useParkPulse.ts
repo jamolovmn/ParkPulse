@@ -3,16 +3,23 @@
 import { useEffect, useRef, useState } from 'react';
 
 /** Shlagbaum ochilishining turlari (backend: analyzer.OpenKind). */
-export type OpenKind = 'paid' | 'remote' | 'entry' | 'violation' | 'ghost';
+export type OpenKind = 'entry' | 'exit' | 'paid' | 'remote' | 'violation' | 'failsafe' | 'ghost';
 
-/** Faqat shu ikkisi haqiqiy "arvoh ochilish" — loglanadi va qizil ko'rsatiladi. */
-export const isSuspicious = (k: OpenKind) => k === 'violation' || k === 'ghost';
+/** Shubhali ochilishlar — log konteksti bilan saqlanadi va qizil ko'rsatiladi. */
+export const isSuspicious = (k: OpenKind) => k === 'violation' || k === 'ghost' || k === 'failsafe';
 
 export type Stats = {
   total_passes: number;
   avg_latency_ms: number;
   ghost_count: number;
   opens: Partial<Record<OpenKind, number>>;
+  /** Haqiqiy kirdi/chiqdi (V2: Entry/Exit visit created). */
+  entered?: number;
+  exited?: number;
+  /** Kamera bitta mashinani qayta o'qigandagi takroriy rele buyruqlari. */
+  duplicate_opens?: number;
+  /** Terminal: requested / success / failed / unconfirmed */
+  payments?: Record<string, number>;
 };
 
 export type Breakdown = { gateway_ms: number; db_ms: number; pos_ms: number };
@@ -34,6 +41,9 @@ export type Open = {
   gate: string;
   open_at: string;
   reason: string;
+  debt?: number;
+  amount?: number;
+  payment?: 'success' | 'failed' | 'unconfirmed';
   raw: string;
   context?: string[]; // faqat shubhali turlar uchun
 };
@@ -104,7 +114,16 @@ const LIMIT = 50;
 // umumiy oyna arvohni tezda siqib chiqaradi).
 const GHOST_LIMIT = 200;
 
-const emptyStats: Stats = { total_passes: 0, avg_latency_ms: 0, ghost_count: 0, opens: {} };
+const emptyStats: Stats = {
+  total_passes: 0,
+  avg_latency_ms: 0,
+  ghost_count: 0,
+  opens: {},
+  entered: 0,
+  exited: 0,
+  duplicate_opens: 0,
+  payments: {},
+};
 
 export function useParkPulse() {
   const [connected, setConnected] = useState(false);

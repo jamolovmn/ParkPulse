@@ -16,13 +16,24 @@ func (h *Hub) WriteMetrics(w io.Writer) {
 	h.mu.Unlock()
 
 	// --- Kirish/o'tish statistikasi ---
-	help(w, "parkpulse_passes_total", "counter", "Jami muvaffaqiyatli o'tishlar (ANPR -> to'lov).")
+	help(w, "parkpulse_passes_total", "counter", "Mashinaga bog'langan ochilishlar (ANPR -> rele).")
 	metric(w, "parkpulse_passes_total", nil, float64(s.Stats.TotalPasses))
 
-	help(w, "parkpulse_avg_latency_ms", "gauge", "O'rtacha ANPR->to'lov latencysi (avto-to'lovlarsiz), ms.")
+	help(w, "parkpulse_entered_total", "counter", "Haqiqiy kirganlar (V2: Entry visit created).")
+	metric(w, "parkpulse_entered_total", nil, float64(s.Stats.Entered))
+	help(w, "parkpulse_exited_total", "counter", "Haqiqiy chiqqanlar (V2: Exit visit created).")
+	metric(w, "parkpulse_exited_total", nil, float64(s.Stats.Exited))
+	help(w, "parkpulse_duplicate_opens_total", "counter", "Takroriy rele buyruqlari (kamera bitta mashinani qayta o'qidi).")
+	metric(w, "parkpulse_duplicate_opens_total", nil, float64(s.Stats.DuplicateOpens))
+	help(w, "parkpulse_payments_total", "counter", "Terminal to'lovlari: requested / success / failed / unconfirmed.")
+	for _, r := range sortedKeys(s.Stats.Payments) {
+		metric(w, "parkpulse_payments_total", labels{"result": r}, float64(s.Stats.Payments[r]))
+	}
+
+	help(w, "parkpulse_avg_latency_ms", "gauge", "O'rtacha ANPR -> shlagbaum ochilishi vaqti (to'lov kutganlarsiz), ms.")
 	metric(w, "parkpulse_avg_latency_ms", nil, s.Stats.AvgLatencyMs)
 
-	help(w, "parkpulse_ghost_openings_total", "gauge", "Shubhali ochilishlar (qoidabuzarlik + arvoh).")
+	help(w, "parkpulse_ghost_openings_total", "gauge", "Shubhali ochilishlar (qoidabuzarlik + failsafe + arvoh).")
 	metric(w, "parkpulse_ghost_openings_total", nil, float64(s.Stats.GhostCount))
 
 	help(w, "parkpulse_opens_total", "gauge", "Shlagbaum ochilishlari, turi bo'yicha.")

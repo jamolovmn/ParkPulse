@@ -61,10 +61,15 @@ type cstate struct {
 }
 
 type Detector struct {
-	mu     sync.Mutex
-	window time.Duration // to'lov -> ochilish korrelyatsiya oynasi
-	minN   int           // o'rganish uchun minimal namuna
-	minR   float64       // to'lovdan keyin kelish ulushi (0..1)
+	mu sync.Mutex
+	// learn — noma'lum qatorlardan ochilish shablonini o'rganish. Standart: O'CHIQ.
+	// V2 gateway'da hamma kerakli qator aniq tanilgani uchun kerak emas; yoqilganda
+	// "Processing payment" va TCP xato qatorlarini ochilish deb o'rganib olgan edi.
+	// Yoqish: OPEN_LEARN=1 (faqat formati noma'lum boshqa gateway'lar uchun).
+	learnOn bool
+	window  time.Duration // to'lov -> ochilish korrelyatsiya oynasi
+	minN    int           // o'rganish uchun minimal namuna
+	minR    float64       // to'lovdan keyin kelish ulushi (0..1)
 
 	st map[string]*cstate
 
@@ -74,6 +79,7 @@ type Detector struct {
 
 func New() *Detector {
 	return &Detector{
+		learnOn: os.Getenv("OPEN_LEARN") == "1",
 		window:  envDurSec("OPEN_LEARN_WINDOW_SEC", 8*time.Second),
 		minN:    envInt("OPEN_LEARN_MIN", 5),
 		minR:    envFloat("OPEN_LEARN_RATIO", 0.6),
@@ -110,7 +116,7 @@ func (d *Detector) Feed(container, text string, ts time.Time, kind string, ev *p
 	case ev != nil:
 		out = append(out, ev)
 
-	case kind == "": // tanilmagan qator — o'rganish yoki sintetik open
+	case kind == "" && d.learnOn: // tanilmagan qator — o'rganish yoki sintetik open
 		tmpl := templatize(text)
 		if cs.openTmpl != "" && tmpl == cs.openTmpl {
 			g := d.inferGate(cs, ts, text)
